@@ -9,3 +9,7 @@ Desktop.ini
 node_modules/
 *.tmp
 *.bak
+
+# Word / Office temporary lock files
+~$*
+*.tmp
