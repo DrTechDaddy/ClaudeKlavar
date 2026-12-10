@@ -51,8 +51,13 @@
   </label>
   <label>Bars / column <input id="bpl" type="number" min="1" max="64" value="8" style="width:50px"></label>
   <label>Beat size <input id="bw" type="range" min="14" max="80" value="36"></label>
+  <label title="Time signature, e.g. 3/4. Many hymn MIDI files have none, and the page then assumes 4/4. Changing it also re-detects the pickup.">Meter <input id="meter" type="text" value="4/4" style="width:44px"></label>
   <label title="Length of a short first bar, in beats (0 = none). Detected automatically when possible.">Pickup <input id="pickup" type="number" min="0" step="0.5" value="0" style="width:46px"></label>
+  <label title="Beats of leading silence to skip. Set automatically when the music starts off the bar line (a pickup).">Start <input id="start" type="number" min="0" step="0.5" value="0" style="width:46px"></label>
+  <label title="Manual column breaks. 6+1/2 = measure 6 plus a half note (a fraction of a whole note, any meter); 6:3 = measure 6, beat 3. Bar 0 is the pickup. Empty = use Bars / column.">Breaks <input id="breaks" type="text" placeholder="e.g. 3+1/2, 6+1/2" style="width:130px"></label>
   <span id="tracks" style="display:flex;gap:12px;flex-wrap:wrap"></span>
+  <label title="How the Klavar staff marks the black keys. Bands: wide pale bands (blue for the 2-key group, orange for the 3-key group) and thin black tails. Tint: shade the white keys that sit between two black keys (D, G, A).">Klavar style <select id="kstyle"><option value="classic" selected>classic lines</option><option value="bands">wide bands + thin tails</option><option value="tint">classic + tinted spaces</option><option value="both">bands + tinted spaces</option></select></label>
+  <label title="Isomorphic: every semitone is half a notehead from the next, so E-F and B-C overlap like the other neighbours and a pattern shifts sideways when transposed. Klavarskribo: E-F and B-C lanes are a full notehead apart.">Spacing <select id="kspace"><option value="iso" selected>isomorphic</option><option value="ks">Klavarskribo</option></select></label>
   <label>Staff <select id="staff"><option value="lanes">semitone lanes</option><option value="klavar" selected>Klavar</option></select></label>
   <label title="Fit shrinks the heads so the piece's shortest common notes don't overlap along the time axis">Head size <select id="headsize"><option value="fit" selected>fit to notes</option><option value="full">full</option></select></label>
   <label>Notehead <select id="heads"><option value="dots">dots</option><option value="shapes" selected>Aikin 7-shape</option></select></label>
@@ -66,6 +71,7 @@
   </label>
   <label title="Re-flow the bars so each page is filled; untick to keep the on-screen bars per column"><input id="pfit" type="checkbox" checked> Fit to page</label>
   <label title="Put the staves against the left edge of each page, leaving the right margin blank so pages can overlap on a music stand"><input id="pleft" type="checkbox" checked> Left-align pages</label>
+  <label title="Where the music sits on the page when it doesn't fill it. Bottom puts the start of each column at the bottom of the page, where you begin reading.">Place <select id="pvalign"><option value="Min" selected>top</option><option value="Mid">middle</option><option value="Max">bottom</option></select></label>
   <button id="print">Print…</button>
   <span id="info"></span>
 </header>
@@ -100,13 +106,13 @@ const NOTATION = {
       const col = ctx.color(n);
       // half-size of the head: the normal size (from velocity), shrunk if needed so that heads of the
       // piece's shortest common notes don't overlap along the time axis (ctx.fitHalf, when on)
-      const half0 = ctx.shapes ? Math.min(r0 * 1.45, ctx.laneH * 0.8) : r0;
+      const half0 = ctx.shapes ? Math.min(r0 * 1.45, ctx.headCap || ctx.laneH * 0.8) : r0;
       const half = ctx.fitHalf ? Math.min(half0, ctx.fitHalf * (0.8 + 0.2 * n.velocity)) : half0;
       const r = half;
       // duration tail: along the time axis, centred on the head (can be switched off)
       if (ctx.tails) g.append("line").attr("x1", 0).attr("x2", n.w).attr("y1", 0).attr("y2", 0)
-        .attr("stroke", ctx.tailColor || col).attr("stroke-width", Math.max(1.5, half * 0.5)).attr("stroke-linecap", "round")
-        .attr("opacity", ctx.tailColor ? 0.8 : 0.45);
+        .attr("stroke", ctx.tailColor || col).attr("stroke-width", ctx.tailWidth || Math.max(1.5, half * 0.5)).attr("stroke-linecap", "round")
+        .attr("opacity", ctx.tailOpacity !== undefined ? ctx.tailOpacity : ctx.tailColor ? 0.8 : 0.45);
       // Klavar stem: a bar across the staff, perpendicular to the time axis (horizontal in a vertical
       // score). n.stem is +1 / -1 / 0 = which way it points; the track's hand decides. It starts at the
       // middle of the head's onset-side edge (the bottom, in a vertical score) and is stemLength
@@ -180,16 +186,35 @@ function modelFromMidi(midi) {
   // A pickup (anacrusis) can't be read from the file directly, but if the first meter change
   // doesn't land on a bar line of the first meter, the gap tells us how long the pickup bar is.
   const firstBar = num * ticksPerBeat;
-  const autoPickup = sigs.length > 1 ? (sigs[1].ticks % firstBar) / ticksPerBeat : 0;
+  let autoPickup = sigs.length > 1 ? (sigs[1].ticks % firstBar) / ticksPerBeat : 0, autoStart = 0;
+  // No meter change to go by: if the music starts part-way through a bar, on a beat, treat that as a pickup
+  // (a half-measure pickup is the usual case) and skip the silence before it.
+  const firstOnset = d3.min(midi.tracks, t => d3.min(t.notes, n => n.ticks)) || 0;
+  if (!autoPickup) {
+    const off = firstOnset % firstBar;
+    if (off > 0 && off % ticksPerBeat === 0) { autoStart = firstOnset / ticksPerBeat; autoPickup = (firstBar - off) / ticksPerBeat; }
+  }
   const tracks = midi.tracks
     .map((t, i) => ({ name: t.name || (t.instrument && t.instrument.name) || `Track ${i + 1}`,
                       notes: t.notes.map(n => ({ midi: n.midi, ticks: n.ticks,
                                                   dur: n.durationTicks, velocity: n.velocity })) }))
     .filter(t => t.notes.length);
   const autoKey = detectKey(midi, tracks);
-  return { ppq, num, den, ticksPerBeat, sigs, autoPickup, tracks, autoKey,
-           meter: [...new Set(sigs.map(s => `${s.num}/${s.den}`))].join(" → "),
+  const guessed = !(midi.header.timeSignatures || []).length;        // no time signature in the file: 4/4 is only a default
+  return { ppq, num, den, ticksPerBeat, sigs, autoPickup, autoStart, tracks, autoKey, firstOnset, guessed,
+           meter: [...new Set(sigs.map(s => `${s.num}/${s.den}`))].join(" → ") + (guessed ? " (assumed)" : ""),
            title: midi.name || (midi.header && midi.header.name) || "Untitled" };
+}
+
+// Override the meter (many hymn MIDI files carry no time signature, so the page can only assume 4/4).
+// One meter for the whole piece; the pickup and the start are worked out again from the first note.
+function setMeter(m, num, den) {
+  m.num = num; m.den = den; m.ticksPerBeat = m.ppq * 4 / den;
+  m.sigs = [{ ticks: 0, num, den }];
+  m.guessed = false; m.meter = `${num}/${den}`;
+  const firstBar = num * m.ticksPerBeat, off = m.firstOnset % firstBar;
+  m.autoPickup = 0; m.autoStart = 0;
+  if (off > 0 && off % m.ticksPerBeat === 0) { m.autoStart = m.firstOnset / m.ticksPerBeat; m.autoPickup = (firstBar - off) / m.ticksPerBeat; }
 }
 
 // Which pitch class is "do"? Shape notes use the major scale, and a minor tune uses the same
@@ -217,9 +242,9 @@ function detectKey(midi, tracks) {
 }
 
 // Bar map: [{start, len, tpb}] in ticks, honouring meter changes and an optional pickup bar.
-function buildBars(m, lastTick, pickupTicks) {
+function buildBars(m, lastTick, pickupTicks, startTick = 0) {
   const bars = [];
-  let t = 0, si = 0;
+  let t = startTick, si = 0;
   while (t < lastTick) {
     while (si + 1 < m.sigs.length && m.sigs[si + 1].ticks <= t) si++;
     const sg = m.sigs[si], tpb = m.ppq * 4 / sg.den;
@@ -230,6 +255,15 @@ function buildBars(m, lastTick, pickupTicks) {
     t += len;
   }
   return bars;
+}
+
+// Where each system (column or row) starts, in ticks. The pickup bar (if any) rides along with the first
+// system and doesn't count towards bars-per-system.
+function makeCuts(bars, hasPickup, B) {
+  const grp = i => hasPickup ? (i === 0 ? 0 : Math.floor((i - 1) / B)) : Math.floor(i / B);
+  const cuts = [bars[0].start];
+  for (let i = 1; i < bars.length; i++) if (grp(i) !== grp(i - 1)) cuts.push(bars[i].start);
+  return cuts;
 }
 
 function demoModel() {
@@ -291,11 +325,19 @@ function render() {
   const [lo, hi] = d3.extent(track.notes, n => n.midi);
   const laneH = N.laneHeight;
   const klavar = d3.select("#staff").property("value") === "klavar";
+  const kst = d3.select("#kstyle").property("value");
+  const kbands = klavar && (kst === "bands" || kst === "both");      // wide pale bands instead of thin lines
+  const ktint = klavar && (kst === "tint" || kst === "both");        // tint the white keys between two black keys
   // Pitch geometry, in "lanes". Semitone staff: one lane per semitone. Klavar staff: piano-key geometry,
   // i.e. white keys one lane apart and each black key half a lane between its white neighbours,
   // so black lanes overlap the white ones by half and the black-key lines fall between the white notes.
-  const unit = klavar ? laneH * 12 / 7 : laneH;                  // px per lane
-  const posU = m => klavar ? Math.floor(m / 12) * 7 + N.klavarOffset[m % 12] : m;
+  // Two Klavar spacings. "ks" = Klavarskribo: every white key has a lane one notehead wide, so E-F and B-C are a full
+  // lane apart while every other neighbouring pair is half a lane apart. "iso" = isomorphic: every semitone is half a
+  // lane from the next (E-F and B-C lanes overlap by half a notehead too), so a pattern of notes transposes by a
+  // simple sideways shift. An octave is the same width either way.
+  const iso = klavar && d3.select("#kspace").property("value") === "iso";
+  const unit = !klavar ? laneH : iso ? laneH * 2 : laneH * 12 / 7;   // px per lane (= one notehead width)
+  const posU = m => !klavar ? m : iso ? m / 2 : Math.floor(m / 12) * 7 + N.klavarOffset[m % 12];
   const loU = posU(lo) - 1, hiU = posU(hi) + 1;                  // one lane of padding each side
   const sysH = (hiU - loU + 1) * unit;                           // extent along the pitch axis
   const centerOf = m => (posU(m) - loU + 0.5) * unit;            // distance from the low edge
@@ -306,14 +348,41 @@ function render() {
   });
 
   const lastTick = d3.max(track.notes, n => n.ticks + n.dur);
-  const pickup = Math.max(0, +d3.select("#pickup").property("value") || 0) * model.ticksPerBeat;
-  const bars = buildBars(model, lastTick, pickup);
+  const pickupBeats = Math.max(0, +d3.select("#pickup").property("value") || 0);
+  const startTick = Math.max(0, +d3.select("#start").property("value") || 0) * model.ticksPerBeat;
+  const bars = buildBars(model, lastTick, pickupBeats * model.ticksPerBeat, startTick);
   const totalBars = bars.length;
-  const nSys = Math.ceil(totalBars / barsPerLine);
-  // each system covers barsPerLine bars; bars differ in length when the meter changes
-  const sysInfo = d3.range(nSys).map(s => {
-    const first = bars[s * barsPerLine], last = bars[Math.min(totalBars, (s + 1) * barsPerLine) - 1];
-    return { startTick: first.start, endTick: last.start + last.len, bars: bars.slice(s * barsPerLine, (s + 1) * barsPerLine) };
+  const hasPickup = pickupBeats > 0;
+  const barNo = i => hasPickup ? i : i + 1;                    // the pickup bar is bar 0, the first full bar is 1
+  // manual breaks. 7+1/2 = measure 7 plus a half note (a fraction of a whole note, so it doesn't matter whether
+  // the piece is 3/4 or 6/8); 7:3 or 7.3 = measure 7, beat 3; a bare 7 = the bar line.
+  const manual = d3.select("#breaks").property("value").split(/[,;\s]+/).filter(Boolean).map(tok => {
+    const fr = /^(\d+)\+(\d+)\/(\d+)$/.exec(tok);
+    let n, off;
+    if (fr) { n = +fr[1]; off = (+fr[2] / +fr[3]) * 4 * model.ppq; }
+    else {
+      const [bs, bt] = tok.split(tok.includes(":") ? ":" : "."), beat = bt === undefined || bt === "" ? 1 : +bt;
+      n = Math.round(+bs);
+      const b0 = bars[hasPickup ? n : n - 1];
+      off = b0 ? (beat - 1) * b0.tpb : NaN;
+    }
+    const b = bars[hasPickup ? n : n - 1];
+    if (!b || isNaN(n) || isNaN(off)) return null;
+    const tick = b.start + off;
+    return off >= 0 && off < b.len && tick > bars[0].start && tick < lastTick ? tick : null;   // must fall inside the named bar
+  }).filter(t => t !== null).sort(d3.ascending);
+  const cuts = manual.length ? [bars[0].start, ...manual.filter((t, i) => t > (i ? manual[i - 1] : 0))]
+                             : makeCuts(bars, hasPickup, barsPerLine);
+  const nSys = cuts.length;
+  const endAll = bars[bars.length - 1].start + bars[bars.length - 1].len;
+  // each system covers its own stretch of time; a bar that straddles a break appears in both systems
+  const sysInfo = cuts.map((c, s) => {
+    const e = s + 1 < cuts.length ? cuts[s + 1] : endAll, sb = [];
+    bars.forEach((b, i) => {
+      const bs = Math.max(b.start, c), be = Math.min(b.start + b.len, e);
+      if (be > bs) sb.push({ start: bs, len: be - bs, tpb: b.tpb, no: barNo(i), o0: b.start, o1: b.start + b.len });
+    });
+    return { startTick: c, endTick: e, bars: sb };
   });
   const sysLen = d3.max(sysInfo, s => px(s.endTick - s.startTick));  // extent along the time axis
   const barStarts = bars.map(b => b.start);
@@ -328,7 +397,7 @@ function render() {
   const tPos = t => vertical ? sysLen - t : t;                         // time → coordinate along its axis
 
   layout = { vertical, nSys, sysH, cell: sysH + N.systemGap, left: N.margin.left, top: N.margin.top,
-             width, height, byTrack, picked, totalBars, barsPerLine, bars, px, shapes: d3.select("#heads").property("value") === "shapes",
+             width, height, byTrack, picked, totalBars, barsPerLine, bars, px, sysInfo, cuts, endAll, sysLen, hasPickup, manual: manual.length > 0, kbands, shapes: d3.select("#heads").property("value") === "shapes",
              right: N.margin.right, labelPad, klavar, hands: hands.slice(), black, tails };
 
   const shapes = d3.select("#heads").property("value") === "shapes";
@@ -337,7 +406,7 @@ function render() {
 
   const notes = track.notes.map(n => {
     const bi = Math.max(0, d3.bisectRight(barStarts, n.ticks) - 1);
-    const sys = Math.floor(bi / barsPerLine);
+    const sys = Math.max(0, d3.bisectRight(cuts, n.ticks) - 1);
     const t = px(n.ticks - sysInfo[sys].startTick);
     const p = pCenter(n.midi);
     const rel = ((n.midi - tonic) % 12 + 12) % 12;
@@ -364,8 +433,21 @@ function render() {
     .attr("x", m => vertical ? pCenter(m) - unit / 2 : 0).attr("y", m => vertical ? 0 : pCenter(m) - unit / 2)
     .attr("width", vertical ? unit : sysLen).attr("height", vertical ? sysLen : unit);
 
+  // Klavar staff, optional extras drawn underneath the lines and notes:
+  // (1) tint the white-key lanes that sit between two black keys: D (between C#/D#), G and A (between F#/G#/A#)
+  const stripe = (m, w) => ({ x: vertical ? pCenter(m) - w / 2 : 0, y: vertical ? 0 : pCenter(m) - w / 2,
+                              width: vertical ? w : sysLen, height: vertical ? sysLen : w });
+  const TINT2 = "#2b6cb0", TINT3 = "#d9822b";                      // 2-key group / 3-key group
+  systems.selectAll("rect.tint").data(ktint ? laneRows.filter(m => [2, 7, 9].includes(m % 12)) : []).join("rect")
+    .attr("class", "tint").attr("fill", m => m % 12 === 2 ? TINT2 : TINT3).attr("opacity", 0.09)
+    .each(function (m) { const r = stripe(m, unit); d3.select(this).attr("x", r.x).attr("y", r.y).attr("width", r.width).attr("height", r.height); });
+  // (2) wide pale bands in place of the thin black-key lines (blue pair, orange triple)
+  systems.selectAll("rect.band").data(kbands ? laneRows.filter(N.shadedLane) : []).join("rect")
+    .attr("class", "band").attr("fill", m => [1, 3].includes(m % 12) ? TINT2 : TINT3).attr("opacity", 0.32)
+    .each(function (m) { const r = stripe(m, unit * 0.4); d3.select(this).attr("x", r.x).attr("y", r.y).attr("width", r.width).attr("height", r.height); });
+
   // Klavar staff: a line down the middle of every black-key lane
-  systems.selectAll("line.klavar").data(klavar ? laneRows.filter(N.shadedLane) : []).join("line")
+  systems.selectAll("line.klavar").data(klavar && !kbands ? laneRows.filter(N.shadedLane) : []).join("line")
     .attr("class", "klavar").attr("stroke", "#333").attr("opacity", 0.85)
     .attr("stroke-width", m => N.klavarLine(m % 12).width)
     .attr("stroke-dasharray", m => N.klavarLine(m % 12).dash || null)
@@ -387,7 +469,8 @@ function render() {
     // one grid line per beat of every bar, plus a closing bar line at the end of the system
     const lines = si.bars.flatMap(b => {
       const out = [{ pos: px(b.start - si.startTick), bar: true }];
-      for (let k = b.tpb; k < b.len - 1e-6; k += b.tpb) out.push({ pos: px(b.start + k - si.startTick), bar: false });
+      for (let t = b.o0 + b.tpb; t < b.o1 - 1e-6; t += b.tpb)
+        if (t > b.start + 1e-6 && t < b.start + b.len - 1e-6) out.push({ pos: px(t - si.startTick), bar: false });
       return out;
     });
     lines.push({ pos: px(si.endTick - si.startTick), bar: true });
@@ -395,12 +478,12 @@ function render() {
       .attr("x1", d => vertical ? 0 : d.pos).attr("x2", d => vertical ? sysH : d.pos)
       .attr("y1", d => vertical ? tPos(d.pos) : 0).attr("y2", d => vertical ? tPos(d.pos) : sysH)
       .attr("stroke", "#444").attr("stroke-width", d => d.bar ? 1.4 : 0.4).attr("opacity", d => d.bar ? 0.8 : 0.35);
-    g.selectAll("text.barno").data(si.bars).join("text").attr("class", "barno")
+    g.selectAll("text.barno").data(si.bars.filter(b => b.start === b.o0)).join("text").attr("class", "barno")
       .attr("font-size", 10).attr("fill", "#777")
       .attr("text-anchor", vertical ? "end" : "start")
       .attr("x", b => vertical ? -4 : px(b.start - si.startTick) + 3)
       .attr("y", b => vertical ? tPos(px(b.start - si.startTick)) - 3 : -3)
-      .text((b, i) => s * barsPerLine + i + 1);
+      .text(b => b.no);
   });
 
   // notes (rotated so the duration tail points up in vertical mode)
@@ -409,15 +492,16 @@ function render() {
     d3.select(this).selectAll("g.note").data(notes.filter(n => n.sys === s)).join("g")
       .attr("class", "note")
       .attr("transform", n => `translate(${n.x},${n.y})${vertical ? " rotate(-90)" : ""}`)
-      .call(sel => N.drawNote(sel, { laneH, color, vertical, shapes, klavar, tails, fitHalf,
-        tailColor: black ? d3.select("#tailcolor").property("value") : null }))
+      .call(sel => N.drawNote(sel, { laneH, headCap: unit * 0.467, color, vertical, shapes, klavar, tails, fitHalf,
+        tailColor: kbands ? (black ? "#000" : null) : black ? d3.select("#tailcolor").property("value") : null,
+        tailWidth: kbands ? 1.2 : null, tailOpacity: kbands ? 0.9 : undefined }))
       .on("mousemove", (e, n) => tip.style("opacity", 1).style("left", e.clientX + 12 + "px")
             .style("top", e.clientY + 12 + "px")
             .text(`${noteName(n.midi)}  vel ${Math.round(n.velocity * 127)}  dur ${(n.dur / model.ticksPerBeat).toFixed(2)} beats`))
       .on("mouseleave", () => tip.style("opacity", 0));
   });
 
-  d3.select("#info").text(`${model.title} · ${model.meter} · ${notes.length} notes · ${totalBars} bars`);
+  d3.select("#info").text(`${model.title} · ${model.meter} · ${notes.length} notes · ${totalBars - (hasPickup ? 1 : 0)} bars${hasPickup ? " + pickup" : ""}`);
 }
 
 /* ============================================================
@@ -427,13 +511,12 @@ const PAPERS = { letter: [8.5, 11], a4: [8.27, 11.69], legal: [8.5, 14], tabloid
 const PRINT_MARGIN = 0.5;   // inches
 
 // Size (px) of the drawing for B bars per system with k systems on a page
+// (with manual breaks the systems are fixed and B is ignored)
 function pageExtent(L, B, k) {
-  const nSys = Math.ceil(L.totalBars / B);
+  const cuts = L.manual ? L.cuts : makeCuts(L.bars, L.hasPickup, B);
+  const nSys = cuts.length;
   let sysLen = 0;
-  for (let s = 0; s < nSys; s++) {
-    const first = L.bars[s * B], last = L.bars[Math.min(L.totalBars, (s + 1) * B) - 1];
-    sysLen = Math.max(sysLen, L.px(last.start + last.len - first.start));
-  }
+  cuts.forEach((c, s) => { sysLen = Math.max(sysLen, L.px((s + 1 < nSys ? cuts[s + 1] : L.endAll) - c)); });
   k = Math.min(k, nSys);
   return L.vertical
     ? { nSys, k, w: L.left + k * L.cell, h: L.top + sysLen + L.labelPad }
@@ -447,9 +530,9 @@ function pageExtent(L, B, k) {
 const MIN_SCALE = 0.0072;
 function bestFit(L, areaW, areaH, fixedB) {
   const all = [];
-  const Bs = fixedB ? [fixedB] : d3.range(1, Math.min(L.totalBars, 64) + 1);
+  const Bs = (fixedB || L.manual) ? [fixedB || 1] : d3.range(1, Math.min(L.totalBars, 64) + 1);
   for (const B of Bs) {
-    const nSys = Math.ceil(L.totalBars / B);
+    const nSys = pageExtent(L, B, 1).nSys;
     for (let k = 1; k <= nSys; k++) {
       const e = pageExtent(L, B, k);
       all.push({ B, k, s: Math.min(areaW / e.w, areaH / e.h), pages: Math.ceil(nSys / k) });
@@ -480,7 +563,7 @@ function buildPrintPages() {
   // "Fit to page" re-flows the bars to suit the paper; otherwise the on-screen bars-per-column is kept.
   const fit = d3.select("#pfit").property("checked");
   const best = bestFit(layout, areaW, areaH, fit ? null : layout.barsPerLine);
-  if (fit && best.B !== layout.barsPerLine) bplOverride = best.B;
+  if (fit && !layout.manual && best.B !== layout.barsPerLine) bplOverride = best.B;
   render();                                   // lay out with the chosen bars-per-column
   // keep a private copy: the next render() empties #score, including this svg's children
   const svg = document.querySelector("#score svg").cloneNode(true), L = layout;
@@ -494,12 +577,12 @@ function buildPrintPages() {
     const keyName = NAMES[d3.select("#key").property("value") === "auto" ? model.autoKey : +d3.select("#key").property("value")];
     N.shapes.forEach(s => legend.push(
       `<span><svg width="13" height="13" viewBox="-1.3 -1.3 2.6 2.6" style="vertical-align:-2px"><path d="${s.d}" fill="#000"/></svg> ${s.name}</span>`));
-    legend.push(`<span>do = ${keyName}${L.black ? "" : " · outlined = downbeat · dashed = outside the key"} · size = velocity${L.tails ? (L.black ? " · coloured line = duration" : " · thin line = duration") : ""}</span>`);
+    legend.push(`<span>do = ${keyName}${L.black ? "" : " · outlined = downbeat · dashed = outside the key"} · size = velocity${L.tails ? (L.black && !L.kbands ? " · coloured line = duration" : " · thin line = duration") : ""}</span>`);
   } else legend.push(`<span>■ downbeat · ○ hollow = C · size = velocity · tail = duration</span>`);
   if (L.klavar) {
     const names = h => L.picked.filter(i => L.hands[i] === h).map(i => i + 1).join(", ") || "none";
     const [hi, lo] = L.vertical ? ["right", "left"] : ["up", "down"];
-    legend.push(`<span>Klavar: lines = black keys · stem points ${hi} for tracks ${names("R")}, ${lo} for tracks ${names("L")}</span>`);
+    legend.push(`<span>Klavar: ${L.kbands ? "bands (blue = C♯ D♯, orange = F♯ G♯ A♯)" : "lines"} = black keys · stem points ${hi} for tracks ${names("R")}, ${lo} for tracks ${names("L")}</span>`);
   }
 
   for (let p = 0; p < pages; p++) {
@@ -507,7 +590,7 @@ function buildPrintPages() {
     const page = host.append("div").attr("class", "page")
       .style("width", pageW + "in").style("height", pageH + "in");
     page.append("div").attr("class", "ph").html(
-      `<b>${esc(model.title)}</b><span>${esc(model.meter)} · bars ${s0 * L.barsPerLine + 1}–${Math.min(s1 * L.barsPerLine, L.totalBars)} · page ${p + 1} of ${pages}</span>`);
+      `<b>${esc(model.title)}</b><span>${esc(model.meter)} · bars ${L.sysInfo[s0].bars[0].no}–${L.sysInfo[s1 - 1].bars.slice(-1)[0].no} · page ${p + 1} of ${pages}</span>`);
     page.append("div").attr("class", "legend").html(legend.join(""));
 
     const clone = svg.cloneNode(true);
@@ -517,7 +600,7 @@ function buildPrintPages() {
       : [0, s0 * L.cell, L.width, L.top + (s1 - s0) * L.cell];
     clone.setAttribute("viewBox", vb.join(" "));
     clone.removeAttribute("width"); clone.removeAttribute("height");
-    clone.setAttribute("preserveAspectRatio", d3.select("#pleft").property("checked") ? "xMinYMin meet" : "xMidYMin meet");
+    clone.setAttribute("preserveAspectRatio", (d3.select("#pleft").property("checked") ? "xMin" : "xMid") + "Y" + d3.select("#pvalign").property("value") + " meet");
     // let the page's flex layout give the drawing whatever height the header leaves
     clone.style.width = "100%"; clone.style.flex = "1 1 0"; clone.style.minHeight = "0";
     page.node().appendChild(clone);
@@ -531,7 +614,10 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
    ============================================================ */
 function setModel(m) {
   model = m;
+  d3.select("#meter").property("value", `${m.num}/${m.den}`);
   d3.select("#pickup").property("value", m.autoPickup || 0);
+  d3.select("#start").property("value", m.autoStart || 0);
+  d3.select("#breaks").property("value", "");
   hands = defaultHands(m);
   const keyPrev = d3.select("#key").property("value");
   d3.select("#key").selectAll("option").data(["auto", ...d3.range(12)]).join("option")
@@ -557,8 +643,8 @@ async function loadFile(f) {
   try {
     const isJson = /\.json$/i.test(f.name);
     const m = modelFromMidi(isJson ? JSON.parse(await f.text()) : new Midi(await f.arrayBuffer()));
-    // many files carry no title, so fall back to the file name
-    if (m.title === "Untitled") m.title = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || m.title;
+    // the title is the file name (a MIDI file's own name is often just a track label such as "Conduct")
+    m.title = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim() || m.title;
     setModel(m);
   }
   catch (e) { d3.select("#info").text("Could not parse that file: " + e.message); }
@@ -575,7 +661,16 @@ d3.select("#orient").on("input.paper", () =>
   d3.select("#porient").property("value", d3.select("#orient").property("value") === "vertical" ? "portrait" : "landscape"));
 d3.select("#print").on("click", () => { if (buildPrintPages()) window.print(); });
 window.addEventListener("beforeprint", buildPrintPages);   // also covers Ctrl/Cmd+P
-["#bpl", "#bw", "#colorby", "#orient", "#pickup", "#heads", "#key", "#staff", "#tails", "#headsize", "#tailcolor"].forEach(s => d3.select(s).on("input", render));
+d3.select("#meter").on("input", function () {
+  const mt = /^\s*(\d{1,2})\s*\/\s*(2|4|8|16)\s*$/.exec(this.value);
+  if (!mt || !model || +mt[1] < 1) return;                          // wait until it is a valid n/d
+  setMeter(model, +mt[1], +mt[2]);
+  d3.select("#pickup").property("value", model.autoPickup);
+  d3.select("#start").property("value", model.autoStart);
+  d3.select("#breaks").property("value", "");
+  render();
+});
+["#bpl", "#bw", "#colorby", "#orient", "#pickup", "#heads", "#key", "#staff", "#tails", "#headsize", "#tailcolor", "#start", "#breaks", "#kstyle", "#kspace"].forEach(s => d3.select(s).on("input", render));
 setModel(demoModel());
 </script>
 </body>
