@@ -75,6 +75,7 @@
   <button id="print">Print…</button>
   <span id="info"></span>
 </header>
+<div id="doctitle" style="font: 600 15px system-ui, sans-serif; margin: 6px 12px 0"></div>
 <div id="score"></div>
 <div id="printArea"></div>
 <div class="tip" id="tip"></div>
@@ -501,6 +502,8 @@ function render() {
       .on("mouseleave", () => tip.style("opacity", 0));
   });
 
+  document.title = model.title;                  // Chrome and Edge use the page title as the default PDF file name
+  d3.select("#doctitle").text(`${model.title} · ${model.meter}`);
   d3.select("#info").text(`${model.title} · ${model.meter} · ${notes.length} notes · ${totalBars - (hasPickup ? 1 : 0)} bars${hasPickup ? " + pickup" : ""}`);
 }
 
