@@ -25,12 +25,13 @@
   .page .ph { display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
               border-bottom: 1px solid #999; padding-bottom: 3px; margin-bottom: 4px; }
   .page .ph b { font-size: 14px; }
+  .page .ph, .page .legend { padding-left: 12px; }          /* keep the heading off the paper edge */
   .page .legend { display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: center; color: #555; font-size: 9.5px; margin-bottom: 4px; }
   .page .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; vertical-align: -1px; }
   .page svg { display: block; }
   @media print {
     body { background: #fff; }
-    header, #score, .tip { display: none !important; }
+    header, #score, #doctitle, .tip { display: none !important; }
     #printArea { display: block; }
     .page { break-after: page; }
     .page:last-child { break-after: auto; }
@@ -503,7 +504,7 @@ function render() {
   });
 
   document.title = model.title;                  // Chrome and Edge use the page title as the default PDF file name
-  d3.select("#doctitle").text(`${model.title} · ${model.meter}`);
+  d3.select("#doctitle").html(`${esc(model.title)} · ${esc(model.meter)} <span style="float:right; font-weight:400; font-size:11px; color:#888">build ${BUILD}</span>`);
   d3.select("#info").text(`${model.title} · ${model.meter} · ${notes.length} notes · ${totalBars - (hasPickup ? 1 : 0)} bars${hasPickup ? " + pickup" : ""}`);
 }
 
@@ -511,6 +512,7 @@ function render() {
    3b. Printing — split the score into pages, one <svg> per page
    ============================================================ */
 const PAPERS = { letter: [8.5, 11], a4: [8.27, 11.69], legal: [8.5, 14], tabloid: [11, 17], a3: [11.69, 16.54] };
+const BUILD = "2026-12-10 00:10";   // local time of the last edit to this file; update when changing the page
 const PRINT_MARGIN = 0.5;   // inches
 
 // Size (px) of the drawing for B bars per system with k systems on a page
@@ -588,6 +590,7 @@ function buildPrintPages() {
     legend.push(`<span>Klavar: ${L.kbands ? "bands (blue = C♯ D♯, orange = F♯ G♯ A♯)" : "lines"} = black keys · stem points ${hi} for tracks ${names("R")}, ${lo} for tracks ${names("L")}</span>`);
   }
 
+  legend.push(`<span>midi2klavar build ${BUILD}</span>`);
   for (let p = 0; p < pages; p++) {
     const s0 = p * k, s1 = Math.min(L.nSys, s0 + k);
     const page = host.append("div").attr("class", "page")

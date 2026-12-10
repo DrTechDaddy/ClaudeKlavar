@@ -70,6 +70,10 @@ This is a **piano-roll style score**. It is related to Klavarskribo (Cornelis Po
   4 columns of 4 or 5 bars on landscape Letter or Legal, with head size, spacing and fonts scaled to fit (e.g. 4 x 4
   bars landscape Letter, 4 x 5 landscape Legal). Add Legal. Published music is often 9 x 12 in, which standard
   printers and paper don't take, so that would be a custom size (check what the printer accepts).
+- **Printout clean-up:** move app-only information (the shape legend, size / colour / stem notes, track list) off the sheet-music
+  page, perhaps onto a final page. The sheet music itself should carry: song title; composers of the music and words;
+  copyright if any; time signature, key and tempo; date printed; file name; page n of m. Much of that isn't in the MIDI
+  file, so it needs to come from somewhere else (the sidecar file, or added to the MIDI). Deferred.
 - **Breaks as measure + fraction of a whole note** (`7+1/2`) already work in any meter; `7:3` (beat) also works.
 - **Page placement** (top / middle / bottom) is an option; decide the default after comparing printouts (bottom may
   suit bottom-to-top reading).
