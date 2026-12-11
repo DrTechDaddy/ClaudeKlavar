@@ -53,6 +53,11 @@ This is a **piano-roll style score**. It is related to Klavarskribo (Cornelis Po
   - **fingering numbers** (not stored in MIDI; entered by clicking a note and pressing 1-5, shown small beside the
     head away from the stem; right/left hand; maybe an auto-fingering first draft to correct by hand),
   - title, key / "do", stem sides, and other overrides.
+  - **stem side per note** (override the track's R/L for single notes, e.g. to move a hymn from the soprano+alto /
+    tenor+bass split to soprano / alto+tenor+bass); keyed like fingerings, set by clicking a note.
+- **Fingering display** (decided so far): digits in the margin, right-hand notes at the right edge and left-hand at
+  the left, on the note's time row, side by side in pitch order for chords; digit size independent of head size.
+  Digits inside the notehead only suit big heads (hymns), so that would be an optional mode later.
 - Offline use: bundle d3 and the MIDI reader into the page (or write a small MIDI reader).
 - Direct `.mid` loading in a browser works for the files tried so far, but was never tested in the build
   environment (only JSON was).

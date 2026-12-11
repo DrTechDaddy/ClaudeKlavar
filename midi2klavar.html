@@ -70,7 +70,7 @@
     <select id="paper"><option value="letter">Letter</option><option value="a4">A4</option><option value="legal">Legal</option><option value="tabloid">Tabloid</option><option value="a3">A3</option></select>
     <select id="porient"><option value="portrait">portrait</option><option value="landscape">landscape</option></select>
   </label>
-  <label title="Re-flow the bars so each page is filled; untick to keep the on-screen bars per column"><input id="pfit" type="checkbox" checked> Fit to page</label>
+  <label title="Shrink the whole score onto one page, however small that makes it. Untick to keep a readable size and spread the columns over as many pages as needed (the bars per column are always the on-screen ones)."><input id="pfit" type="checkbox"> Shrink to one page</label>
   <label title="Put the staves against the left edge of each page, leaving the right margin blank so pages can overlap on a music stand"><input id="pleft" type="checkbox" checked> Left-align pages</label>
   <label title="Where the music sits on the page when it doesn't fill it. Bottom puts the start of each column at the bottom of the page, where you begin reading.">Place <select id="pvalign"><option value="Min" selected>top</option><option value="Mid">middle</option><option value="Max">bottom</option></select></label>
   <button id="print">Print…</button>
@@ -512,7 +512,7 @@ function render() {
    3b. Printing — split the score into pages, one <svg> per page
    ============================================================ */
 const PAPERS = { letter: [8.5, 11], a4: [8.27, 11.69], legal: [8.5, 14], tabloid: [11, 17], a3: [11.69, 16.54] };
-const BUILD = "2026-12-10 00:10";   // local time of the last edit to this file; update when changing the page
+const BUILD = "2026-12-10 18:50";   // local time of the last edit to this file; update when changing the page
 const PRINT_MARGIN = 0.5;   // inches
 
 // Size (px) of the drawing for B bars per system with k systems on a page
@@ -528,24 +528,20 @@ function pageExtent(L, B, k) {
     : { nSys, k, w: L.left + sysLen + L.right, h: L.top + k * L.cell };
 }
 
-// Pick (bars per system B, systems per page k). Scale s is inches per drawing-px; the screen view is
-// ~0.0104 in/px, so MIN_SCALE keeps print at roughly two-thirds of screen size or better.
-// Rule: among layouts that are readable, use the fewest pages; then the biggest scale.
-// If the music is too wide to reach MIN_SCALE at all, fall back to the best scale that exists.
+// Pick how many systems (columns) go on a page; the bars per column are always the on-screen ones.
+// Scale s is inches per drawing-px; the screen view is ~0.0104 in/px, so MIN_SCALE keeps print at
+// roughly two-thirds of screen size or better.
+//  shrink = true : everything on ONE page, as small as it must be (like a printer's "shrink to fit")
+//  shrink = false: as many columns per page as stay at readable size; the rest go on further pages
 const MIN_SCALE = 0.0072;
-function bestFit(L, areaW, areaH, fixedB) {
-  const all = [];
-  const Bs = (fixedB || L.manual) ? [fixedB || 1] : d3.range(1, Math.min(L.totalBars, 64) + 1);
-  for (const B of Bs) {
-    const nSys = pageExtent(L, B, 1).nSys;
-    for (let k = 1; k <= nSys; k++) {
-      const e = pageExtent(L, B, k);
-      all.push({ B, k, s: Math.min(areaW / e.w, areaH / e.h), pages: Math.ceil(nSys / k) });
-    }
-  }
-  const floor = Math.min(MIN_SCALE, d3.max(all, d => d.s)) - 1e-9;
-  return all.filter(d => d.s >= floor)
-    .reduce((a, b) => (b.pages < a.pages || (b.pages === a.pages && b.s > a.s + 1e-9)) ? b : a);
+function bestFit(L, areaW, areaH, shrink) {
+  const B = L.barsPerLine, nSys = pageExtent(L, B, 1).nSys;
+  const sc = k => { const e = pageExtent(L, B, k); return Math.min(areaW / e.w, areaH / e.h); };
+  if (shrink) return { B, k: nSys, s: sc(nSys), pages: 1 };
+  const target = Math.min(MIN_SCALE, areaH / pageExtent(L, B, 1).h);   // a column's height may already cap the scale
+  let k = 1;
+  for (let j = 2; j <= nSys; j++) if (sc(j) >= target - 1e-9) k = j;
+  return { B, k, s: sc(k), pages: Math.ceil(nSys / k) };
 }
 
 function buildPrintPages() {
@@ -564,15 +560,10 @@ function buildPrintPages() {
   const headH = 0.55 + 0.17 * ((layout.shapes ? 1 : 0) + (layout.klavar ? 1 : 0));
   const areaW = pageW, areaH = pageH - headH;
 
-  // Choose how many bars go in each column/row and how many columns/rows go on a page.
-  // "Fit to page" re-flows the bars to suit the paper; otherwise the on-screen bars-per-column is kept.
-  const fit = d3.select("#pfit").property("checked");
-  const best = bestFit(layout, areaW, areaH, fit ? null : layout.barsPerLine);
-  if (fit && !layout.manual && best.B !== layout.barsPerLine) bplOverride = best.B;
-  render();                                   // lay out with the chosen bars-per-column
-  // keep a private copy: the next render() empties #score, including this svg's children
+  // The bars per column are always the on-screen ones. "Shrink to one page" puts everything on a single
+  // page; otherwise the columns are split across as many pages as needed at a readable size.
+  const best = bestFit(layout, areaW, areaH, d3.select("#pfit").property("checked"));
   const svg = document.querySelector("#score svg").cloneNode(true), L = layout;
-  bplOverride = null; render();               // put the on-screen view back
   const k = Math.min(best.k, L.nSys), pages = Math.ceil(L.nSys / k);
 
   const legend = L.black ? [] : L.byTrack
