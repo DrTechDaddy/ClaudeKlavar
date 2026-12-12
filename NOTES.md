@@ -47,6 +47,10 @@ This is a **piano-roll style score**. It is related to Klavarskribo (Cornelis Po
 
 ## Known gaps / to do
 
+ ** Code walkthru **  Claude with walkthru the code with owner so owner can make modifications off-line.
+
+ ** reverse-color noteheads ** add an option to Color the black-key noteheads "white" (transparent with black outline) and the white-key noteheads black; TBD: handling of adacent notes of two colors; some options: divide notes between their centers, or white note outline intersects black note.
+
 - **Auxiliary ("sidecar") file next to each MIDI**, e.g. `Old-Hundredth.klavar.json`, loaded when the MIDI is dropped.
   MIDI can't carry everything, so it would hold per-piece settings:
   - custom line and page breaks (phrase ends instead of typing `bar:beat` each time),
